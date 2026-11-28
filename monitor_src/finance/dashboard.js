@@ -9,14 +9,24 @@ const RESUMEN_COLUMNS = [
   "Tot. Expenses",
 ];
 
+// Un color por categoría, en la familia de color que tiene su etiqueta en
+// Notion (verde, gris, rosa, morado, azul, marrón, naranja, amarillo). Cuando
+// dos categorías comparten familia se separan por claridad.
 const CATEGORY_COLORS = {
-  Savings: "#8dbad6",
+  Food: "#b9f5c4",
+  "Eating out": "#8aca8b",
+  Transport: "#d9dfe6",
+  Fun: "#ffbacd",
+  Gaming: "#d9c6ff",
+  Gifts: "#e090a8",
+  Personal: "#7a9cc6",
+  Health: "#c09e6f",
+  Home: "#abb9d4",
   Setup: "#9bc2e7",
   Studies: "#8ea9db",
-  Home: "#abb9d4",
-  Personal: "#7a9cc6",
-  Enjoy: "#b9f5c4",
-  Fixed: "#f8ccad",
+  Bills: "#f8ccad",
+  Giving: "#9e87dd",
+  Savings: "#8dbad6",
   Cashout: "#fef2cb",
 };
 
@@ -25,54 +35,36 @@ const CATEGORY_COLORS = {
 // data.json; este filtro cubre un data.json generado antes de ese cambio.
 const HIDDEN_CATEGORIES = new Set(["Losses"]);
 
-// Orden en que las categorías salen en donut, barras, líneas y chips. Replica
-// el panel "Groups" de Notion; si allá se reordena o se agrega una categoría,
-// hay que reflejarlo aquí. Ojo: sumByCategoryOrdered() descarta los gastos cuya
-// categoría no esté en esta lista, así que una categoría nueva que falte aquí
-// desaparece de los gráficos sin aviso.
+// Orden en que las categorías salen en donut, líneas y chips. Replica el orden
+// de las opciones de "Category" en Notion; si allá se reordena o se agrega una
+// categoría, hay que reflejarlo aquí. Ojo: sumByCategoryOrdered() descarta los
+// gastos cuya categoría no esté en esta lista, así que una categoría nueva que
+// falte aquí desaparece de los gráficos sin aviso. El gráfico de totales no
+// sigue este orden: va de mayor a menor (renderExpenseSumBars).
 const CATEGORY_ORDER = [
-  "Savings",
-  "Setup",
-  "Studies",
-  "Home",
+  "Food",
+  "Eating out",
+  "Transport",
+  "Fun",
+  "Gaming",
+  "Gifts",
   "Personal",
-  "Enjoy",
-  "Fixed",
-  "Cashout",
-];
-
-// Orden y agrupación propios del gráfico de totales por categoría
-// (renderExpenseSumBars). Cada entrada es una barra: una cadena es una
-// categoría suelta y un array son varias sumadas en una sola barra, que toma el
-// color de su primer miembro y desglosa el reparto en el tooltip.
-//
-// Es independiente de CATEGORY_ORDER a propósito: ahí manda el panel "Groups"
-// de Notion, que gobierna donut, evolución mensual y chips, donde las
-// categorías se ven detalladas. Aquí el orden se ajusta a lo que se quiere leer
-// en las barras.
-const SUM_BARS_LAYOUT = [
-  "Savings",
+  "Health",
+  "Home",
   "Setup",
-  ["Home", "Personal"],
   "Studies",
-  "Enjoy",
-  "Fixed",
+  "Bills",
+  "Giving",
+  "Savings",
   "Cashout",
 ];
-
-// Una categoría que exista en CATEGORY_ORDER pero que nadie haya añadido arriba
-// se cuela al final, en vez de desaparecer del gráfico sin aviso.
-function sumBarsLayout() {
-  const placed = new Set(SUM_BARS_LAYOUT.flat());
-  return [...SUM_BARS_LAYOUT, ...CATEGORY_ORDER.filter((c) => !placed.has(c))];
-}
 
 const DARK_GRAY = "#3a3a3c";
 const MUTED_GRAY = "#6e6e73"; // for soft labels in legends / small text
 const DONUT_LABEL_COLOR = "#4a4a4d"; // donut percentage labels: a bit darker for readability
 const BAR_LABEL_COLOR = "#5a5a5e"; // numbers above bars
 const SOFT_RED = "#fd9a9a"; // rojo pastel: borde de la tarjeta Tot. Expenses
-const SOFT_GREEN = "#b9f5c4"; // Enjoy pastel
+const SOFT_GREEN = "#b9f5c4"; // verde pastel: tarjeta Tot. Income y gráficos de ingresos
 
 const state = {
   data: null,
@@ -420,7 +412,7 @@ function resumenCard(label, value) {
   if (label === "Tot. Savings") {
     borderColor = CATEGORY_COLORS.Savings;
   } else if (label === "Tot. Income") {
-    borderColor = CATEGORY_COLORS.Enjoy;
+    borderColor = SOFT_GREEN;
   } else if (label === "Tot. Expenses") {
     borderColor = SOFT_RED;
   }
@@ -680,23 +672,44 @@ function renderExpenseDonut(expenses) {
 function renderExpenseSumBars(expenses) {
   destroyChart("expSumBars");
 
-  const totals = sumByCategoryOrdered(expenses);
-
-  // Una barra por entrada del layout; las agrupadas suman a sus miembros.
-  const labels = [];
-  const values = [];
-  const colors = [];
-  const barMembers = []; // miembros de cada barra; solo para el tooltip
-
-  for (const slot of sumBarsLayout()) {
-    const members = Array.isArray(slot) ? slot : [slot];
-    labels.push(members.join(" + "));
-    values.push(members.reduce((sum, m) => sum + (totals.get(m) || 0), 0));
-    colors.push(CATEGORY_COLORS[members[0]]);
-    barMembers.push(members.length > 1 ? members : null);
-  }
+  // Una barra por categoría con gasto, de mayor a menor. `expenses` ya viene
+  // filtrado por periodo y por categorías enfocadas, así que el orden se
+  // recalcula con cada cambio de filtro. El color va con la categoría, no con
+  // la posición. sort() es estable: a igual total se respeta CATEGORY_ORDER.
+  const ranked = [...sumByCategoryOrdered(expenses)]
+    .filter(([, total]) => total !== 0)
+    .sort((a, b) => b[1] - a[1]);
+  const labels = ranked.map(([cat]) => cat);
+  const values = ranked.map(([, total]) => total);
+  const colors = labels.map((cat) => CATEGORY_COLORS[cat]);
 
   const ctx = document.getElementById("exp-sum-bars");
+
+  // Con hasta 15 categorías, en pantallas estrechas las barras verticales no
+  // dejan sitio ni a los nombres ni a los importes. Ahí el ranking se dibuja
+  // en horizontal (la mayor arriba) y el alto crece con el número de barras.
+  const horizontal = window.innerWidth < 900;
+  const height = horizontal ? `${Math.max(90, labels.length * 26 + 44)}px` : "";
+  ctx.style.maxHeight = height;
+  ctx.parentElement.style.minHeight = height;
+
+  const tickFont = { size: isMobile() ? 11 : 13 };
+  const categoryAxis = {
+    grid: { display: false },
+    // autoSkip: false para que ninguna barra se quede sin su nombre.
+    ticks: horizontal
+      ? { autoSkip: false, font: tickFont }
+      : { autoSkip: false, font: tickFont, maxRotation: 45, minRotation: 30 },
+  };
+  const valueAxis = {
+    beginAtZero: true,
+    ticks: {
+      callback: (v) => fmtMoney(v),
+      font: tickFont,
+      ...(horizontal ? { maxTicksLimit: 5 } : {}),
+    },
+  };
+
   state.charts.expSumBars = new Chart(ctx, {
     type: "bar",
     data: {
@@ -708,46 +721,37 @@ function renderExpenseSumBars(expenses) {
           backgroundColor: colors,
           borderRadius: 4,
           borderWidth: 0,
+          // Con pocas barras (p. ej. al enfocar una categoría) no se inflan.
+          maxBarThickness: horizontal ? 22 : 72,
         },
       ],
     },
     options: {
+      indexAxis: horizontal ? "y" : "x",
       responsive: true,
       maintainAspectRatio: false,
-      layout: { padding: { top: 24 } },
+      // Hueco para el importe: encima de la barra, o a su derecha en horizontal.
+      layout: { padding: horizontal ? { right: 76 } : { top: 24 } },
       plugins: {
         legend: { display: false },
         tooltip: {
           callbacks: {
-            label: (c) => `${c.label}: ${fmtMoney(c.parsed.y)}`,
-            // En la barra agrupada, desglosa cuánto pone cada categoría.
-            afterLabel: (c) => {
-              const members = barMembers[c.dataIndex];
-              if (!members) return undefined;
-              return members.map((m) => `   ${m}: ${fmtMoney(totals.get(m) || 0)}`);
-            },
+            label: (c) => `${c.label}: ${fmtMoney(c.raw)}`,
           },
         },
         datalabels: {
           display: (ctx) => (ctx.dataset.data[ctx.dataIndex] || 0) > 0,
           anchor: "end",
-          align: "top",
+          align: horizontal ? "right" : "top",
           offset: 4,
           color: BAR_LABEL_COLOR,
           font: { size: 12, weight: "400" },
           formatter: (v) => fmtMoney(v),
         },
       },
-      scales: {
-        x: {
-          grid: { display: false },
-          ticks: { font: { size: isMobile() ? 11 : 13 }, maxRotation: 45, minRotation: 30 },
-        },
-        y: {
-          beginAtZero: true,
-          ticks: { callback: (v) => fmtMoney(v), font: { size: isMobile() ? 11 : 13 } },
-        },
-      },
+      scales: horizontal
+        ? { x: valueAxis, y: categoryAxis }
+        : { x: categoryAxis, y: valueAxis },
     },
     plugins: [window.ChartDataLabels].filter(Boolean),
   });
@@ -772,6 +776,8 @@ function monthsInRange(from, to, expenses) {
   return [...months].sort();
 }
 
+const EVOLUTION_TOOLTIP_MAX = 8;
+
 function renderExpenseEvolution(expenses, { from, to }) {
   destroyChart("expEvolution");
 
@@ -793,7 +799,8 @@ function renderExpenseEvolution(expenses, { from, to }) {
     if (k in byCatKey[e.category]) byCatKey[e.category][k] += e.price;
   }
 
-  const LINE_COLOR_OVERRIDES = { Cashout: "#d4a844" };
+  // Tonos demasiado claros para una línea fina sobre blanco: se oscurecen aquí.
+  const LINE_COLOR_OVERRIDES = { Cashout: "#d4a844", Transport: "#a3aab3" };
   const datasets = selectedCats.map((cat) => {
     const color = LINE_COLOR_OVERRIDES[cat] || CATEGORY_COLORS[cat];
     return {
@@ -847,14 +854,28 @@ function renderExpenseEvolution(expenses, { from, to }) {
         tooltip: {
           mode: "index",
           intersect: false,
+          // Con 15 categorías el tooltip completo es más alto que el gráfico y
+          // se corta. Lista solo las que tienen gasto en ese punto, de mayor a
+          // menor y como mucho EVOLUTION_TOOLTIP_MAX; el resto se cuenta abajo.
+          filter: (item, _i, items) =>
+            item.parsed.y !== 0 &&
+            items.filter((o) => o.parsed.y > item.parsed.y).length < EVOLUTION_TOOLTIP_MAX,
+          itemSort: (a, b) => b.parsed.y - a.parsed.y,
           callbacks: {
             title: isDaily
               ? (items) => {
+                  if (!items.length) return ""; // punto sin gasto: no hay tooltip
                   const d = new Date(items[0].label + "T00:00:00");
                   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
                 }
               : undefined,
             label: (c) => `${c.dataset.label}: ${fmtMoney(c.parsed.y)}`,
+            footer: (items) => {
+              if (!items.length) return "";
+              const { chart, dataIndex } = items[0];
+              const withSpend = chart.data.datasets.filter((d) => d.data[dataIndex] !== 0).length;
+              return withSpend > items.length ? `+${withSpend - items.length} more` : "";
+            },
           },
         },
         datalabels: { display: false },
@@ -902,7 +923,7 @@ function renderIncomeYearly() {
         {
           label: "Income",
           data: values,
-          backgroundColor: CATEGORY_COLORS.Enjoy,
+          backgroundColor: SOFT_GREEN,
           borderRadius: 4,
         },
       ],
@@ -947,7 +968,7 @@ function renderIncomeMonthly(incomes, { from, to }) {
   const labels = Object.keys(byMonth).sort();
   const values = labels.map((m) => byMonth[m]);
 
-  const lineColor = "#5fbb7d"; // darker variant of Enjoy for line visibility
+  const lineColor = "#5fbb7d"; // darker variant of SOFT_GREEN for line visibility
 
   const ctx = document.getElementById("inc-monthly");
   state.charts.incMonthly = new Chart(ctx, {
@@ -959,7 +980,7 @@ function renderIncomeMonthly(incomes, { from, to }) {
           label: "Income",
           data: values,
           borderColor: lineColor,
-          backgroundColor: CATEGORY_COLORS.Enjoy + "66",
+          backgroundColor: SOFT_GREEN + "66",
           pointBackgroundColor: lineColor,
           pointRadius: 3,
           tension: 0.3,
