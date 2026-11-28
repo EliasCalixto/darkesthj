@@ -1,34 +1,42 @@
 // ---------- Constants ----------
 
+// Tarjetas del resumen. Si cambia cuántas son, ajustar las columnas de
+// .kpi-grid en styles.css para que la fila siga ocupando todo el ancho.
 const RESUMEN_COLUMNS = [
   "Cash",
-  "Total Papa",
-  "Cash Total",
   "Tot. Savings",
   "Tot. Income",
   "Tot. Expenses",
 ];
 
 // Un color por categoría, en la familia de color que tiene su etiqueta en
-// Notion (verde, gris, rosa, morado, azul, marrón, naranja, amarillo). Cuando
-// dos categorías comparten familia se separan por claridad.
+// Notion (verde, gris, rosa, morado, azul, naranja, amarillo). Cuando dos
+// categorías comparten familia se separan por claridad. Dos son fijos a
+// propósito, los "de siempre" del panel: el verde #b9f5c4 es de Health (aunque
+// su etiqueta en Notion sea marrón) y el naranja #f8ccad es de Fixed.
 const CATEGORY_COLORS = {
-  Food: "#b9f5c4",
+  Food: "#bfd47c",
   "Eating out": "#8aca8b",
   Transport: "#d9dfe6",
   Fun: "#ffbacd",
   Gaming: "#d9c6ff",
   Gifts: "#e090a8",
   Personal: "#7a9cc6",
-  Health: "#c09e6f",
+  Health: "#b9f5c4",
   Home: "#abb9d4",
   Setup: "#9bc2e7",
   Studies: "#8ea9db",
-  Bills: "#f8ccad",
+  Fixed: "#f8ccad",
   Giving: "#9e87dd",
   Savings: "#8dbad6",
   Cashout: "#fef2cb",
 };
+
+// Nombre con el que una categoría llega desde Notion -> nombre que usa el
+// panel. "Bills" pasó a llamarse "Fixed": mientras la opción de Notion siga con
+// el nombre anterior, sus filas se leen como Fixed. Cuando se renombre allá,
+// esta entrada deja de hacer falta y no estorba.
+const CATEGORY_ALIASES = new Map([["Bills", "Fixed"]]);
 
 // Categorías que el panel no muestra en ningún sitio: ni chips, ni gráficos,
 // ni tabla, ni conteos. scripts/sync_finance_notion.py ya las deja fuera de
@@ -53,7 +61,7 @@ const CATEGORY_ORDER = [
   "Home",
   "Setup",
   "Studies",
-  "Bills",
+  "Fixed",
   "Giving",
   "Savings",
   "Cashout",
@@ -360,7 +368,7 @@ function onDataReady() {
       id: r._id,
       url: r._url,
       name: r.Name || "",
-      category: r.Category || "—",
+      category: CATEGORY_ALIASES.get(r.Category) || r.Category || "—",
       date: getRowDate(r, "Date Created"),
       price: typeof r.Price === "number" ? r.Price : 0,
     }));
@@ -669,6 +677,16 @@ function renderExpenseDonut(expenses) {
   });
 }
 
+// Plugin del gráfico de totales: cursor de mano mientras el puntero está en la
+// zona de barras, para que se note que se puede hacer clic en ellas.
+const POINTER_OVER_BARS = {
+  id: "pointerOverBars",
+  afterEvent: (chart, args) => {
+    const clickable = args.inChartArea && chart.getActiveElements().length > 0;
+    chart.canvas.style.cursor = clickable ? "pointer" : "default";
+  },
+};
+
 function renderExpenseSumBars(expenses) {
   destroyChart("expSumBars");
 
@@ -730,6 +748,18 @@ function renderExpenseSumBars(expenses) {
       indexAxis: horizontal ? "y" : "x",
       responsive: true,
       maintainAspectRatio: false,
+      // Hover y clic valen en toda la columna de la barra (su fila, en
+      // horizontal) y no solo sobre el rectángulo: una barra de pocos píxeles
+      // sería difícil de acertar.
+      interaction: { mode: "index", intersect: false, axis: horizontal ? "y" : "x" },
+      // Clic en una barra = enfocar esa categoría, igual que con su chip; otro
+      // clic la quita del enfoque. Se difiere porque enfocar destruye y
+      // recrea este gráfico, y Chart.js aún está despachando el evento.
+      onClick: (_evt, elements, chart) => {
+        if (!elements.length) return;
+        const cat = chart.data.labels[elements[0].index];
+        setTimeout(() => toggleCategoryFocus(cat), 0);
+      },
       // Hueco para el importe: encima de la barra, o a su derecha en horizontal.
       layout: { padding: horizontal ? { right: 76 } : { top: 24 } },
       plugins: {
@@ -753,7 +783,7 @@ function renderExpenseSumBars(expenses) {
         ? { x: valueAxis, y: categoryAxis }
         : { x: categoryAxis, y: valueAxis },
     },
-    plugins: [window.ChartDataLabels].filter(Boolean),
+    plugins: [window.ChartDataLabels, POINTER_OVER_BARS].filter(Boolean),
   });
 }
 
